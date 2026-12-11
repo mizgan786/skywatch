@@ -3,150 +3,93 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SkyWatch: drone security analyst</title>
-<meta name="description" content="A docked drone patrols a property. SkyWatch reads its telemetry and video frames, logs what it sees, raises alerts, and answers questions about the day.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<title>SkyWatch: video analyzer</title>
+<meta name="description" content="Drop in any security or drone video. SkyWatch watches it frame by frame, logs who and what appears, raises alerts and answers questions about it.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b6e6e'/%3E%3Cpath d='M16 6 25 24 16 20 7 24z' fill='%23fff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
 <div class="app">
-  <div id="net" class="net" role="status" hidden></div>
-
   <header class="mast">
-    <div class="brand">
-      <h1>SkyWatch</h1>
-      <p id="site">Northgate Logistics Yard</p>
-    </div>
-    <div class="now" aria-live="off">
-      <div class="clock" id="clock">--:--</div>
-      <div class="period" id="period">Waiting for the first patrol</div>
-      <div class="threat" id="threat" data-level="clear"></div>
-    </div>
-    <div class="controls" role="group" aria-label="Playback">
-      <button class="btn primary" id="play" type="button"></button>
-      <span class="seg" id="speed" role="group" aria-label="Playback speed">
-        <button type="button" data-speed="0" aria-pressed="false">Slow</button>
-        <button type="button" data-speed="1" aria-pressed="true">Normal</button>
-        <button type="button" data-speed="2" aria-pressed="false">Fast</button>
-      </span>
-      <label class="sel" for="scenario">Day <select id="scenario" class="in"><option>Standard day</option></select></label>
-      <button class="btn video-btn" id="videoBtn" type="button">Analyze a video</button>
-      <button class="btn" id="skip" type="button">Skip to end</button>
-      <button class="btn quiet" id="reset" type="button">Replay day</button>
-      <label class="check"><input type="checkbox" id="pauseCrit"> Pause on critical</label>
-      <label class="check"><input type="checkbox" id="sound"> Sound alerts</label>
-      <a class="btn quiet" id="report" href="/api/report" target="_blank" rel="noopener">Day report</a>
-      <button class="btn quiet" id="theme" type="button" aria-label="Colour theme"></button>
-    </div>
+    <div class="brand"><h1>SkyWatch</h1><p>Security video analyzer</p></div>
+    <button class="btn quiet" id="newVideo" type="button" hidden>Analyze another video</button>
   </header>
 
-  <ul class="ledger num" id="ledger" aria-label="Totals so far"></ul>
+  <div id="banner" class="banner" role="alert" hidden></div>
 
-  <section class="lead" aria-labelledby="leadh">
-    <h2 class="sr" id="leadh">The day in one sentence</h2>
-    <p id="summary">Press play to start the patrol. The summary writes itself as the drone reports in.</p>
-    <small id="summaryMeta"></small>
+  <!-- Step 1: pick a video -->
+  <section id="pick" class="card pick">
+    <label id="drop" class="drop" for="file" tabindex="0">
+      <strong>Drop a video here, or click to choose one</strong>
+      <span>Any length, any size. MP4, MOV, WebM and most other formats your browser can play.</span>
+      <span class="sub">The video stays on your device. Only small still frames are sent for analysis.</span>
+    </label>
+    <input type="file" id="file" accept="video/*" hidden>
+
+    <div id="chosen" class="chosen" hidden>
+      <div class="fileinfo"><strong id="fName"></strong><span class="sub" id="fMeta"></span></div>
+      <div class="opts">
+        <label class="field">Look at a frame every
+          <select id="interval" class="in"></select>
+        </label>
+        <label class="field grow">What is this footage? <span class="sub">(optional, helps the analyst)</span>
+          <input id="context" class="in" maxlength="500" placeholder="e.g. Night camera on the rear fence of a logistics yard">
+        </label>
+      </div>
+      <p class="sub" id="estimate"></p>
+      <div class="row"><button class="btn primary" id="start" type="button">Analyze video</button></div>
+    </div>
   </section>
 
-  <section class="strip" aria-label="24-hour timeline">
-    <svg id="strip" role="img" aria-label="Timeline of the day"></svg>
-  </section>
-  <p class="strip-cap"><span><i class="bar"></i>Drone in flight</span><span><i class="stem"></i>Alert; taller means more serious</span><span>Click the timeline to jump to a time</span></p>
+  <!-- Step 2: results -->
+  <section id="work" hidden>
+    <div class="status card" id="statusCard">
+      <div class="bar"><i id="barFill"></i></div>
+      <div class="row spread">
+        <span id="statusText" role="status"></span>
+        <button class="btn" id="stop" type="button">Stop</button>
+      </div>
+    </div>
 
-  <div class="main">
-    <aside class="left">
-      <section class="sect">
-        <div class="head"><h2>Site plan</h2><span class="sub" id="planSub"></span></div>
-        <svg id="plan" class="plan" viewBox="0 0 184 136" role="img" aria-label="Plan of the site with drone and detected objects"></svg>
-        <ul class="legend" id="legend"></ul>
-      </section>
-
-      <section class="sect">
-        <div class="head"><h2>Live camera</h2><span class="sub" id="camSub"></span></div>
-        <canvas id="cam" class="cam" role="img" aria-label="Simulated top-down camera feed from the drone, with detected objects boxed and labelled"></canvas>
-        <p class="sub" style="margin:6px 0 0">Simulated feed drawn from what the analyst has detected. Boxes carry the object id; colour follows alert severity.</p>
-      </section>
-
-      <section class="sect">
-        <div class="head"><h2>Drone</h2><span class="sub" id="droneSub"></span></div>
-        <dl class="readout" id="readout"></dl>
-        <svg id="battery" class="chart" role="img" aria-label="Battery level through the day"></svg>
-      </section>
-
-      <section class="sect">
-        <details id="inject">
-          <summary>Inject a frame or a fault</summary>
-          <form class="form" id="injectForm" autocomplete="off" style="margin-top:12px">
-            <div class="row">
-              <div class="field" style="width:96px"><label for="iTime">Time</label><input class="in num" id="iTime" inputmode="numeric" placeholder="HH:MM" maxlength="5"></div>
-              <div class="field" style="flex:1;min-width:180px"><label for="iLoc">Drone location (optional)</label>
-                <select class="in" id="iLoc"><option value="">Keep current</option></select></div>
-            </div>
-            <div class="field"><label for="iText">What the camera sees</label>
-              <textarea class="in" id="iText" rows="2" maxlength="600" placeholder="e.g. Person in dark hoodie climbing rear fence"></textarea></div>
-            <div class="field"><span class="lab">Try a scene</span><div class="chips" id="sceneChips"></div></div>
-            <div class="field"><span class="lab">Or break the drone</span><div class="chips" id="faultChips"></div></div>
-            <div class="row"><button class="btn primary" type="submit">Send to the analyst</button><span class="sub" id="injectMsg" role="status"></span></div>
-          </form>
-        </details>
-      </section>
-    </aside>
-
-    <main class="right">
-      <div class="tabs" role="tablist" aria-label="Views" id="tabs">
-        <button role="tab" id="tab-alerts" aria-controls="p-alerts" aria-selected="true" data-tab="alerts">Alerts <span class="n" id="n-alerts">0</span></button>
-        <button role="tab" id="tab-log" aria-controls="p-log" aria-selected="false" data-tab="log">Activity log <span class="n" id="n-log">0</span></button>
-        <button role="tab" id="tab-frames" aria-controls="p-frames" aria-selected="false" data-tab="frames">Frame index</button>
-        <button role="tab" id="tab-objects" aria-controls="p-objects" aria-selected="false" data-tab="objects">Objects <span class="n" id="n-objects">0</span></button>
-        <button role="tab" id="tab-ask" aria-controls="p-ask" aria-selected="false" data-tab="ask">Ask the analyst</button>
-        <button role="tab" id="tab-eval" aria-controls="p-eval" aria-selected="false" data-tab="eval">Accuracy</button>
-        <button role="tab" id="tab-rules" aria-controls="p-rules" aria-selected="false" data-tab="rules">How alerts work</button>
+    <div class="grid">
+      <div class="col-l">
+        <div class="card">
+          <video id="player" controls playsinline preload="metadata"></video>
+          <svg id="strip" class="strip" role="img" aria-label="Timeline of the video, coloured by concern level"></svg>
+          <p class="strip-cap sub"><span><i class="dot c-none"></i>Routine</span><span><i class="dot c-low"></i>Note</span><span><i class="dot c-medium"></i>Warning</span><span><i class="dot c-high"></i>High</span><span><i class="dot c-critical"></i>Critical</span><span>Click the timeline to jump</span></p>
+        </div>
+        <div class="card">
+          <h2>Summary</h2>
+          <p id="summary" class="summary sub">The summary is written when the analysis finishes.</p>
+          <div class="row"><button class="btn quiet" id="dl" type="button" disabled>Download report</button></div>
+        </div>
       </div>
 
-      <section class="panel" id="p-alerts" role="tabpanel" aria-labelledby="tab-alerts"></section>
-      <section class="panel" id="p-log" role="tabpanel" aria-labelledby="tab-log" hidden></section>
-      <section class="panel" id="p-frames" role="tabpanel" aria-labelledby="tab-frames" hidden></section>
-      <section class="panel" id="p-objects" role="tabpanel" aria-labelledby="tab-objects" hidden></section>
-      <section class="panel" id="p-ask" role="tabpanel" aria-labelledby="tab-ask" hidden></section>
-      <section class="panel" id="p-eval" role="tabpanel" aria-labelledby="tab-eval" hidden></section>
-      <section class="panel" id="p-rules" role="tabpanel" aria-labelledby="tab-rules" hidden></section>
-    </main>
-  </div>
-
-  <p class="foot">Frames are simulated as text descriptions, standing in for the output of a vision model. Everything downstream (identity tracking, rules, index, questions) works the same way on real captions.</p>
-</div>
-
-<dialog id="dlg" aria-labelledby="dlgT">
-  <div class="dlg-h"><h3 id="dlgT">Frame</h3>
-    <div class="row"><button class="btn quiet" id="dPrev" type="button">Previous frame</button><button class="btn quiet" id="dNext" type="button">Next frame</button><button class="btn" id="dClose" type="button">Close</button></div></div>
-  <div class="dlg-b" id="dlgB"></div>
-</dialog>
-
-<dialog id="vdlg" aria-labelledby="vdT">
-  <div class="dlg-h"><h3 id="vdT">Analyze a video</h3><button class="btn" id="vClose" type="button">Close</button></div>
-  <div class="dlg-b">
-    <p class="sub" id="vNote" style="margin-top:0"></p>
-    <div class="field"><label for="vFile">Video file</label><input class="in" id="vFile" type="file" accept="video/*"></div>
-    <video id="vPrev" class="vprev" muted playsinline controls hidden></video>
-    <div class="vset">
-      <div class="field"><label for="vN">Frames to analyze</label><input class="in num" id="vN" type="number" min="4" max="60" value="24"></div>
-      <div class="field"><label for="vStart">Site clock starts at</label><input class="in num" id="vStart" value="09:00" maxlength="5" inputmode="numeric"></div>
-      <div class="field"><label for="vStep">Minutes between frames</label><input class="in num" id="vStep" type="number" min="1" max="30" value="1"></div>
-      <div class="field"><label for="vLoc">Camera is at</label><select class="in" id="vLoc"></select></div>
+      <div class="col-r">
+        <div class="tabs" role="tablist" aria-label="Views" id="tabs">
+          <button role="tab" aria-selected="true" data-tab="alerts">Alerts <span class="n" id="nAlerts">0</span></button>
+          <button role="tab" aria-selected="false" data-tab="subjects">Subjects <span class="n" id="nSubjects">0</span></button>
+          <button role="tab" aria-selected="false" data-tab="frames">Frames <span class="n" id="nFrames">0</span></button>
+          <button role="tab" aria-selected="false" data-tab="ask">Ask</button>
+        </div>
+        <section class="panel" id="p-alerts" role="tabpanel"></section>
+        <section class="panel" id="p-subjects" role="tabpanel" hidden></section>
+        <section class="panel" id="p-frames" role="tabpanel" hidden></section>
+        <section class="panel" id="p-ask" role="tabpanel" hidden>
+          <form id="askForm" class="row" autocomplete="off">
+            <input id="askIn" class="in grow" maxlength="400" placeholder="e.g. When did the person in the hoodie appear?" aria-label="Ask about this video">
+            <button class="btn primary" type="submit">Ask</button>
+          </form>
+          <div class="chips" id="askChips"></div>
+          <div id="chat" class="chat" aria-live="polite"></div>
+        </section>
+      </div>
     </div>
-    <p class="sub">Frames are picked evenly across the video. Each one is one step on the site clock, so 24 frames at 1 minute covers 24 minutes. Raise the minutes between frames for a longer period; loitering and unattended-object rules count site minutes. The video stays in your browser; only small still frames are sent to the vision model.</p>
-    <div class="row"><button class="btn primary" id="vGo" type="button" disabled>Analyze video</button><button class="btn" id="vStop" type="button" hidden>Stop</button><span class="sub" id="vMsg" role="status"></span></div>
-    <progress id="vProg" max="1" value="0" hidden></progress>
-    <ol class="vlist" id="vList"></ol>
-  </div>
-</dialog>
+  </section>
 
-<div id="tip" role="tooltip"></div>
-<div id="toast" aria-live="polite"></div>
-<div class="sr" id="live" aria-live="assertive"></div>
+  <p class="foot">Frames are described by a vision model, so treat alerts as leads to check, not proof. Identity is by appearance label only (no face recognition).</p>
+</div>
+<script src="/static/aggregate.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

@@ -1,163 +1,134 @@
-"""Optional LLM layer.
+"""Thin client for a vision-capable model API: Anthropic Messages or OpenAI Chat Completions.
 
-The agent is fully functional without it (rules + SQLite index). When
-ANTHROPIC_API_KEY is set, the LLM is used for two jobs only:
-  * polishing the one-sentence video summary, and
-  * answering questions the structured router could not (retrieval-augmented:
-    it sees only the retrieved log / alert lines, never raw guesses).
-Every call is time-boxed and any failure silently falls back to the rules path.
+Provider choice:
+  SKYWATCH_PROVIDER=openai|anthropic   (optional; wins if set)
+  otherwise whichever key is present: ANTHROPIC_API_KEY, else OPENAI_API_KEY.
+SKYWATCH_LLM_MODEL overrides the default model for the chosen provider.
+
+Callers pass Messages-API style content blocks (text / base64 image); this module converts them for
+OpenAI. Failures raise LLMError with a message that is safe to show the person using the app.
 """
 from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 
 API_URL = "https://api.anthropic.com/v1/messages"
+OPENAI_URL = "https://api.openai.com/v1/chat/completions"
+DEFAULT_MODEL = {"anthropic": "claude-haiku-5-5", "openai": "gpt-4o-mini"}
+KEY_VAR = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY"}
+
+
+class LLMError(Exception):
+    def __init__(self, message: str, status: int = 502):
+        super().__init__(message)
+        self.message = message
+        self.status = status
 
 
 class LLM:
     def __init__(self):
-        self.key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-        self.model = os.environ.get("SKYWATCH_LLM_MODEL", "claude-haiku-5-5")
-        self.timeout = float(os.environ.get("SKYWATCH_LLM_TIMEOUT", "12"))
+        env = os.environ.get
+        self.keys = {p: env(v, "").strip() for p, v in KEY_VAR.items()}
+        want = env("SKYWATCH_PROVIDER", "").strip().lower()
+        if want in KEY_VAR:
+            self.provider = want
+        else:
+            self.provider = "anthropic" if self.keys["anthropic"] or not self.keys["openai"] else "openai"
+        self.model = env("SKYWATCH_LLM_MODEL", "").strip() or DEFAULT_MODEL[self.provider]
+        self.timeout = float(env("SKYWATCH_LLM_TIMEOUT", "60"))
+
+    @property
+    def key(self) -> str:
+        return self.keys[self.provider]
+
+    @key.setter
+    def key(self, value: str):          # used by tests
+        self.keys[self.provider] = value
 
     @property
     def available(self) -> bool:
         return bool(self.key)
 
-    def complete(self, system: str, user: str, max_tokens: int = 300):
-        if not self.available:
-            return None
-        body = json.dumps({"model": self.model, "max_tokens": max_tokens, "system": system,
-                           "messages": [{"role": "user", "content": user}]}).encode()
-        req = urllib.request.Request(API_URL, data=body, method="POST", headers={
-            "content-type": "application/json", "x-api-key": self.key, "anthropic-version": "2023-06-01"})
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:
-                data = json.load(r)
-            return "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text").strip() or None
-        except Exception:
-            return None
-
-    # -- the two jobs ------------------------------------------------------------
-    def polish_summary(self, facts: str, draft: str):
-        return self.complete(
-            "You write one-sentence summaries of a drone security patrol for a property owner. "
-            "Use only the facts given. Exactly one sentence, under 45 words, plain language, no markdown.",
-            f"Facts:\n{facts}\n\nDraft summary:\n{draft}\n\nRewrite as one sentence.", 120)
-
-    def answer(self, question: str, context: str):
-        return self.complete(
-            "You are the analyst for a drone security system. Answer the question using ONLY the log and alert "
-            "lines provided. Quote times as HH:MM. If the lines do not contain the answer, say so. "
-            "Be concise (max 4 sentences), no markdown.",
-            f"Question: {question}\n\nLogs and alerts:\n{context}", 260)
-
-
-# ------------------------------------------------------------------------------------------------
-# Vision: describe one video frame. This is what turns real video into the text the pipeline reads.
-# ------------------------------------------------------------------------------------------------
-import base64
-import re
-
-OPENAI_URL = "https://api.openai.com/v1/chat/completions"
-_DATA_URL = re.compile(r"^data:(image/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$")
-MAX_IMAGE_BYTES = 1_200_000
-
-VISION_PROMPT = (
-    "You are the camera analyst for a property security drone. Describe only what is clearly visible in this one frame "
-    "in one or two short plain sentences. Name each vehicle with its colour and type (car, truck, van, motorcycle, bus, "
-    "forklift, ambulance), and a plate number only if it is readable. Name each person by clothing and what they are doing "
-    "(walking, standing, loitering, running, loading boxes, climbing, carrying a bag). Mention animals, an unattended bag or "
-    "box, open doors or gates, smoke, fire and damage if you see them. If you can tell where it is, use one of: main gate, "
-    "parking lot, garage, main building, loading dock, storage yard, rear fence. Never identify anyone by name or face, "
-    "and do not guess what you cannot see. If there are no people, vehicles, animals or hazards, answer exactly: "
-    "No activity detected."
-)
-
-
-class VisionError(Exception):
-    """Raised with a short message that is safe to show to the user (never contains a key)."""
-
-    def __init__(self, message: str, status: int = 502):
-        super().__init__(message)
-        self.status = status
-
-
-def parse_data_url(url: str):
-    """Validate a base64 image data URL; returns (mime, bytes). Raises VisionError(422) when it is not an image."""
-    m = _DATA_URL.match(url or "")
-    if not m:
-        raise VisionError("Frame must be a JPEG, PNG or WebP data URL.", 422)
-    try:
-        raw = base64.b64decode(re.sub(r"\s", "", m.group(2)), validate=True)
-    except Exception:
-        raise VisionError("Frame image is not valid base64.", 422)
-    if len(raw) > MAX_IMAGE_BYTES:
-        raise VisionError("Frame image is too large; the browser should shrink it first.", 413)
-    ok = raw[:3] == b"\xff\xd8\xff" or raw[:8] == b"\x89PNG\r\n\x1a\n" or (raw[:4] == b"RIFF" and raw[8:12] == b"WEBP")
-    if not ok:
-        raise VisionError("Frame image does not look like a real image.", 422)
-    return m.group(1), raw
-
-
-def clean_caption(text: str) -> str:
-    text = re.sub(r"[`*_#>]+", "", text or "")
-    text = re.sub(r"\s+", " ", text).strip()
-    return text[:560]
-
-
-class Vision:
-    """Pluggable frame captioner. OpenAI first (OPENAI_API_KEY), Anthropic as a fallback (ANTHROPIC_API_KEY)."""
-
-    def __init__(self):
-        self.openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
-        self.anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-        self.provider = "openai" if self.openai_key else ("anthropic" if self.anthropic_key else None)
-        default = "gpt-4o-mini" if self.provider == "openai" else "claude-haiku-5-5"
-        self.model = os.environ.get("SKYWATCH_VISION_MODEL", default)
-        self.detail = os.environ.get("SKYWATCH_VISION_DETAIL", "auto")
-        self.timeout = float(os.environ.get("SKYWATCH_VISION_TIMEOUT", "40"))
-
-    @property
-    def available(self) -> bool:
-        return self.provider is not None
-
-    def caption(self, data_url: str) -> str:
-        mime, raw = parse_data_url(data_url)
-        if not self.available:
-            raise VisionError("Video analysis is not set up on this server. Add OPENAI_API_KEY as an environment variable.", 503)
+    # ------------------------------------------------------------------ request building
+    def _request(self, system: str, content, max_tokens: int):
         if self.provider == "openai":
-            body = {"model": self.model, "max_completion_tokens": 300,
-                    "messages": [{"role": "system", "content": VISION_PROMPT},
-                                 {"role": "user", "content": [{"type": "text", "text": "Describe this frame."},
-                                                              {"type": "image_url", "image_url": {"url": data_url, "detail": self.detail}}]}]}
-            req = urllib.request.Request(OPENAI_URL, data=json.dumps(body).encode(), method="POST",
-                                         headers={"content-type": "application/json", "authorization": f"Bearer {self.openai_key}"})
-        else:
-            body = {"model": self.model, "max_tokens": 300, "system": VISION_PROMPT,
-                    "messages": [{"role": "user", "content": [
-                        {"type": "image", "source": {"type": "base64", "media_type": mime, "data": base64.b64encode(raw).decode()}},
-                        {"type": "text", "text": "Describe this frame."}]}]}
-            req = urllib.request.Request(API_URL, data=json.dumps(body).encode(), method="POST", headers={
-                "content-type": "application/json", "x-api-key": self.anthropic_key, "anthropic-version": "2023-06-01"})
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:
-                data = json.load(r)
-        except urllib.error.HTTPError as e:
-            hint = {401: "The API key was rejected. Check the key on the server.", 403: "The API key is not allowed to use this model.",
-                    404: "That model is not available. Set SKYWATCH_VISION_MODEL to one your account can use.",
-                    429: "The vision API is rate limiting or out of quota."}.get(e.code, f"The vision API returned an error ({e.code}).")
-            raise VisionError(hint, 502)
-        except Exception:
-            raise VisionError("Could not reach the vision API. Try again in a moment.", 502)
+            if isinstance(content, str):
+                parts = content
+            else:
+                parts = []
+                for b in content:
+                    if b.get("type") == "image":
+                        s = b["source"]
+                        parts.append({"type": "image_url",
+                                      "image_url": {"url": f"data:{s['media_type']};base64,{s['data']}"}})
+                    else:
+                        parts.append({"type": "text", "text": b.get("text", "")})
+            # reasoning models spend part of the budget thinking, so leave generous room
+            body = {"model": self.model, "max_completion_tokens": max_tokens * 3,
+                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": parts}]}
+            headers = {"content-type": "application/json", "authorization": f"Bearer {self.key}"}
+            return OPENAI_URL, body, headers
+        body = {"model": self.model, "max_tokens": max_tokens, "system": system,
+                "messages": [{"role": "user", "content": content}]}
+        headers = {"content-type": "application/json", "x-api-key": self.key, "anthropic-version": "2023-06-01"}
+        return API_URL, body, headers
+
+    def _text(self, data: dict) -> str:
         if self.provider == "openai":
-            text = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-        else:
-            text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
-        text = clean_caption(text)
-        if not text:
-            raise VisionError("The vision model returned an empty description.", 502)
-        return text
+            msg = ((data.get("choices") or [{}])[0]).get("message") or {}
+            return (msg.get("content") or "").strip()
+        return "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text").strip()
+
+    # ------------------------------------------------------------------ call
+    def complete(self, system: str, content, max_tokens: int = 500, retries: int = 2) -> str:
+        """content is a string or a list of Messages-API content blocks (text / base64 image)."""
+        if not self.available:
+            raise LLMError("The server has no API key, so it cannot look at video frames. Set OPENAI_API_KEY "
+                           "or ANTHROPIC_API_KEY and restart.", 503)
+        label = "OpenAI" if self.provider == "openai" else "Anthropic"
+        url, body, headers = self._request(system, content, max_tokens)
+        payload = json.dumps(body).encode()
+        last = None
+        for attempt in range(retries + 1):
+            req = urllib.request.Request(url, data=payload, method="POST", headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                    data = json.load(r)
+                text = self._text(data)
+                if not text:
+                    raise LLMError("The model returned an empty answer.", 502)
+                return text
+            except urllib.error.HTTPError as e:
+                detail, code = "", ""
+                try:
+                    err = json.load(e).get("error", {})
+                    detail, code = err.get("message", ""), str(err.get("code") or err.get("type") or "")
+                except Exception:
+                    pass
+                if e.code in (401, 403):
+                    raise LLMError(f"The {label} API key was rejected. Check {KEY_VAR[self.provider]}.", 503)
+                if e.code == 404 or code == "model_not_found":
+                    raise LLMError(f"Model '{self.model}' was not found or your key can't use it. Set "
+                                   "SKYWATCH_LLM_MODEL to a vision-capable model you have access to.", 503)
+                if code == "insufficient_quota":
+                    raise LLMError(f"Your {label} account is out of credit or over its spending limit.", 503)
+                if e.code == 400:
+                    raise LLMError(f"The model rejected this request: {detail or 'bad request'}", 400)
+                last = LLMError(f"The model service returned {e.code}. {detail}".strip(), 502)
+                if e.code in (429, 500, 502, 503, 529) and attempt < retries:
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                raise last
+            except LLMError:
+                raise
+            except Exception as e:  # timeouts, DNS, connection resets
+                last = LLMError(f"Could not reach the model service ({type(e).__name__}).", 502)
+                if attempt < retries:
+                    time.sleep(1.0 * (attempt + 1))
+                    continue
+                raise last
+        raise last or LLMError("Unknown model error.", 502)
