@@ -3,275 +3,93 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SkyWatch: drone security analyst</title>
-<meta name="description" content="A docked drone patrols a property. SkyWatch reads its telemetry and video frames, logs what it sees, raises alerts, and answers questions about the day.">
-<meta name="theme-color" content="#07121d">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,300..800&display=swap" rel="stylesheet">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%234d8dff'/%3E%3Cpath d='M16 6 25 24 16 20 7 24z' fill='%23fff'/%3E%3C/svg%3E">
+<title>SkyWatch: video analyzer</title>
+<meta name="description" content="Drop in any security or drone video. SkyWatch watches it frame by frame, logs who and what appears, raises alerts and answers questions about it.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b6e6e'/%3E%3Cpath d='M16 6 25 24 16 20 7 24z' fill='%23fff'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/app.css">
 </head>
-<body data-threat="clear">
-<div id="net" class="net" role="status" hidden></div>
+<body>
+<div class="app">
+  <header class="mast">
+    <div class="brand"><h1>SkyWatch</h1><p>Security video analyzer</p></div>
+    <button class="btn quiet" id="newVideo" type="button" hidden>Analyze another video</button>
+  </header>
 
-<div class="shell">
-  <!-- ============================== sidebar ============================== -->
-  <aside class="side" id="side">
-    <a class="brand" href="#/overview" aria-label="SkyWatch, go to overview">
-      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="currentColor"/><path d="M16 6 25 24 16 20 7 24z" fill="#fff"/></svg>
-      <span><b>SkyWatch</b><small>Drone security analyst</small></span>
-    </a>
+  <div id="banner" class="banner" role="alert" hidden></div>
 
-    <nav class="nav" aria-label="Main">
-      <p class="grp">Monitor</p>
-      <a class="nav-item" href="#/overview" data-view="overview"><i class="dot"></i><span class="nm">Overview</span></a>
-      <a class="nav-item" href="#/video" data-view="video"><i class="dot"></i><span class="nm">Video Analysis</span></a>
-      <a class="nav-item" href="#/drone" data-view="drone"><i class="dot"></i><span class="nm">Drone Health</span></a>
+  <!-- Step 1: pick a video -->
+  <section id="pick" class="card pick">
+    <label id="drop" class="drop" for="file" tabindex="0">
+      <strong>Drop a video here, or click to choose one</strong>
+      <span>Any length, any size. MP4, MOV, WebM and most other formats your browser can play.</span>
+      <span class="sub">The video stays on your device. Only small still frames are sent for analysis.</span>
+    </label>
+    <input type="file" id="file" accept="video/*" hidden>
 
-      <p class="grp">Investigate</p>
-      <a class="nav-item" href="#/log" data-view="log"><i class="dot"></i><span class="nm">Event Logs</span><span class="n" id="n-log"></span></a>
-      <a class="nav-item" href="#/alerts" data-view="alerts"><i class="dot"></i><span class="nm">Security Alerts</span><span class="n" id="n-alerts"></span></a>
-      <a class="nav-item" href="#/frames" data-view="frames"><i class="dot"></i><span class="nm">Frame Explorer</span></a>
-      <a class="nav-item" href="#/objects" data-view="objects"><i class="dot"></i><span class="nm">Tracked Objects</span><span class="n" id="n-objects"></span></a>
-      <a class="nav-item" href="#/ask" data-view="ask"><i class="dot"></i><span class="nm">Agent Chat</span></a>
-
-      <p class="grp">Configure</p>
-      <a class="nav-item" href="#/zones" data-view="zones"><i class="dot"></i><span class="nm">Zones &amp; Rules</span></a>
-      <a class="nav-item" href="#/lab" data-view="lab"><i class="dot"></i><span class="nm">Scenario Lab</span></a>
-      <a class="nav-item" href="#/eval" data-view="eval"><i class="dot"></i><span class="nm">Model Accuracy</span></a>
-      <a class="nav-item" href="#/settings" data-view="settings"><i class="dot"></i><span class="nm">Settings</span></a>
-    </nav>
-
-    <div class="side-foot">
-      <div class="drone-stat" id="sideStat" aria-live="off"></div>
-      <a class="report" id="report" href="/api/report" target="_blank" rel="noopener">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.8h5.6L13 5.2V14.2H4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M9.4 1.8v3.6H13M6 8.4h5M6 11h5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-        Open the day report
-      </a>
+    <div id="chosen" class="chosen" hidden>
+      <div class="fileinfo"><strong id="fName"></strong><span class="sub" id="fMeta"></span></div>
+      <div class="opts">
+        <label class="field">Look at a frame every
+          <select id="interval" class="in"></select>
+        </label>
+        <label class="field grow">What is this footage? <span class="sub">(optional, helps the analyst)</span>
+          <input id="context" class="in" maxlength="500" placeholder="e.g. Night camera on the rear fence of a logistics yard">
+        </label>
+      </div>
+      <p class="sub" id="estimate"></p>
+      <div class="row"><button class="btn primary" id="start" type="button">Analyze video</button></div>
     </div>
-  </aside>
-  <div class="scrim" id="scrim" hidden></div>
+  </section>
 
-  <!-- ============================== stage ============================== -->
-  <div class="stage">
-    <header class="topbar">
-      <button class="menu" id="menu" type="button" aria-label="Open the menu" aria-controls="side" aria-expanded="false">
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5.5h14M3 10h14M3 14.5h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-      </button>
-      <div class="where">
-        <p class="site" id="site">Northgate Logistics Yard</p>
-        <p class="period" id="period">Waiting for the first patrol</p>
+  <!-- Step 2: results -->
+  <section id="work" hidden>
+    <div class="status card" id="statusCard">
+      <div class="bar"><i id="barFill"></i></div>
+      <div class="row spread">
+        <span id="statusText" role="status"></span>
+        <button class="btn" id="stop" type="button">Stop</button>
       </div>
-      <div class="now">
-        <div class="clock num" id="clock">--:--</div>
-        <div class="threat" id="threat" data-level="clear"></div>
+    </div>
+
+    <div class="grid">
+      <div class="col-l">
+        <div class="card">
+          <video id="player" controls playsinline preload="metadata"></video>
+          <svg id="strip" class="strip" role="img" aria-label="Timeline of the video, coloured by concern level"></svg>
+          <p class="strip-cap sub"><span><i class="dot c-none"></i>Routine</span><span><i class="dot c-low"></i>Note</span><span><i class="dot c-medium"></i>Warning</span><span><i class="dot c-high"></i>High</span><span><i class="dot c-critical"></i>Critical</span><span>Click the timeline to jump</span></p>
+        </div>
+        <div class="card">
+          <h2>Summary</h2>
+          <p id="summary" class="summary sub">The summary is written when the analysis finishes.</p>
+          <div class="row"><button class="btn quiet" id="dl" type="button" disabled>Download report</button></div>
+        </div>
       </div>
-      <div class="controls" role="group" aria-label="Playback">
-        <button class="btn primary" id="play" type="button"></button>
-        <span class="seg" id="speed" role="group" aria-label="Playback speed">
-          <button type="button" data-speed="0" aria-pressed="false">Slow</button>
-          <button type="button" data-speed="1" aria-pressed="true">Normal</button>
-          <button type="button" data-speed="2" aria-pressed="false">Fast</button>
-        </span>
-        <button class="btn" id="skip" type="button">Skip to end</button>
-        <button class="btn quiet" id="reset" type="button">Replay day</button>
-      </div>
-    </header>
 
-    <main class="content" id="main" tabindex="-1">
-
-      <!-- ---------- overview ---------- -->
-      <section class="view" id="v-overview" aria-labelledby="leadh">
-        <h2 class="sr" id="leadh">Overview: the day in one sentence</h2>
-        <div class="lead">
-          <p id="summary">Press play to start the patrol. The summary writes itself as the drone reports in.</p>
-          <small id="summaryMeta"></small>
+      <div class="col-r">
+        <div class="tabs" role="tablist" aria-label="Views" id="tabs">
+          <button role="tab" aria-selected="true" data-tab="alerts">Alerts <span class="n" id="nAlerts">0</span></button>
+          <button role="tab" aria-selected="false" data-tab="subjects">Subjects <span class="n" id="nSubjects">0</span></button>
+          <button role="tab" aria-selected="false" data-tab="frames">Frames <span class="n" id="nFrames">0</span></button>
+          <button role="tab" aria-selected="false" data-tab="ask">Ask</button>
         </div>
-
-        <div class="kpis" id="kpis" aria-label="Totals so far"></div>
-
-        <section class="card" aria-label="24-hour timeline">
-          <div class="card-h"><h3>The day so far</h3>
-            <p class="strip-cap"><span><i class="bar"></i>Drone in flight</span><span><i class="stem"></i>Alert; taller means more serious</span><span>Click to jump to a time</span></p></div>
-          <svg id="strip" class="strip" role="img" aria-label="Timeline of the day"></svg>
-        </section>
-
-        <div class="grid g-plan">
-          <section class="card">
-            <div class="card-h"><h3>Site plan</h3><span class="sub" id="planSub"></span></div>
-            <div class="slot" data-slot="plan"></div>
-          </section>
-          <div class="stack">
-            <section class="card">
-              <div class="card-h"><h3>Live camera</h3><span class="sub cam-sub"></span></div>
-              <div class="slot" data-slot="cam"></div>
-            </section>
-            <section class="card"><div class="card-h"><h3>On site now</h3><a class="more" href="#/objects">See all</a></div><div id="ovPresent"></div></section>
-          </div>
-        </div>
-
-        <div class="grid g-two">
-          <section class="card"><div class="card-h"><h3>Latest alerts</h3><a class="more" href="#/alerts">See all</a></div><div id="ovAlerts"></div></section>
-          <section class="card"><div class="card-h"><h3>Latest activity</h3><a class="more" href="#/log">See all</a></div><div id="ovLog"></div></section>
-        </div>
-      </section>
-
-      <!-- ---------- video analysis ---------- -->
-      <section class="view" id="v-video" aria-labelledby="h-video" hidden>
-        <header class="pagehead"><h2 id="h-video">Video analysis</h2><p>What the drone's camera sees right now, with every detected object boxed and labelled.</p></header>
-        <div class="grid g-video">
-          <section class="card">
-            <div class="card-h"><h3>Live camera</h3><span class="sub cam-sub"></span></div>
-            <div class="slot" data-slot="cam"></div>
-            <div class="chips camtog" role="group" aria-label="Camera overlays">
-              <button class="chip" type="button" data-cam="boxes" aria-pressed="true">Detection boxes</button>
-              <button class="chip" type="button" data-cam="zones" aria-pressed="true">Zone outlines</button>
-              <button class="chip" type="button" data-cam="scan" aria-pressed="true">Scanlines</button>
-            </div>
-            <p class="sub note">Simulated feed drawn from what the analyst has detected. Boxes carry the object id; colour follows alert severity.</p>
-          </section>
-          <div class="stack">
-            <section class="card"><div class="card-h"><h3>In view now</h3><span class="sub" id="vidCount"></span></div><div id="vidPresent"></div></section>
-            <section class="card"><div class="card-h"><h3>What the analyst just noted</h3></div><div id="vidLog"></div></section>
-          </div>
-        </div>
-      </section>
-
-      <!-- ---------- drone health ---------- -->
-      <section class="view" id="v-drone" aria-labelledby="h-drone" hidden>
-        <header class="pagehead"><h2 id="h-drone">Drone health</h2><p>Battery, signal and flight readings, reported every minute of the patrol. <span id="droneSub"></span></p></header>
-        <dl class="vitals" id="readout"></dl>
-        <div class="grid g-charts">
-          <section class="card"><div class="card-h"><h3>Battery</h3><span class="sub">Warning at 25%, critical at 15%</span></div><svg id="ch-battery" class="chart" data-chart="battery" role="img" aria-label="Battery level through the day"></svg></section>
-          <section class="card"><div class="card-h"><h3>Altitude</h3><span class="sub">Allowed 5 to 60 m</span></div><svg id="ch-alt" class="chart" data-chart="alt" role="img" aria-label="Altitude through the day"></svg></section>
-          <section class="card"><div class="card-h"><h3>Link strength</h3><span class="sub">Warning below 40%</span></div><svg id="ch-link" class="chart" data-chart="link" role="img" aria-label="Link strength through the day"></svg></section>
-          <section class="card"><div class="card-h"><h3>Wind</h3><span class="sub">Warning above 12 m/s</span></div><svg id="ch-wind" class="chart" data-chart="wind" role="img" aria-label="Wind speed through the day"></svg></section>
-        </div>
-      </section>
-
-      <!-- ---------- event logs ---------- -->
-      <section class="view" id="v-log" aria-labelledby="h-log" hidden>
-        <header class="pagehead"><h2 id="h-log">Event logs</h2><p>A running record of everything that appeared, moved, entered or left the property.</p></header>
-        <section class="panel" id="p-log"></section>
-      </section>
-
-      <!-- ---------- security alerts ---------- -->
-      <section class="view" id="v-alerts" aria-labelledby="h-alerts" hidden>
-        <header class="pagehead"><h2 id="h-alerts">Security alerts</h2><p>Everything that needed attention, newest first. Severity depends on the time of day and the zone.</p></header>
-        <section class="panel" id="p-alerts"></section>
-      </section>
-
-      <!-- ---------- frame explorer ---------- -->
-      <section class="view" id="v-frames" aria-labelledby="h-frames" hidden>
-        <header class="pagehead"><h2 id="h-frames">Frame explorer</h2><p>Search every frame the drone has reported by object, words in the description or time of day.</p></header>
-        <section class="panel" id="p-frames"></section>
-      </section>
-
-      <!-- ---------- tracked objects ---------- -->
-      <section class="view" id="v-objects" aria-labelledby="h-objects" hidden>
-        <header class="pagehead"><h2 id="h-objects">Tracked objects</h2><p>Each person, vehicle, animal or hazard keeps one identity for the whole day. Select one to see its frames.</p></header>
-        <section class="panel" id="p-objects"></section>
-      </section>
-
-      <!-- ---------- agent chat ---------- -->
-      <section class="view" id="v-ask" aria-labelledby="h-ask" hidden>
-        <header class="pagehead"><h2 id="h-ask">Agent chat</h2><p>Ask the analyst about the day in plain language. Follow-up questions work.</p></header>
-        <section class="panel" id="p-ask"></section>
-      </section>
-
-      <!-- ---------- zones and rules ---------- -->
-      <section class="view" id="v-zones" aria-labelledby="h-zones" hidden>
-        <header class="pagehead"><h2 id="h-zones">Zones &amp; rules</h2><p>Where things are on site, and the rules that turn sightings into alerts.</p></header>
-        <div class="grid g-zones">
-          <section class="card">
-            <div class="card-h"><h3>Site plan</h3><span class="sub" id="planSub2"></span></div>
-            <div class="slot" data-slot="plan"></div>
-          </section>
-          <section class="card"><div class="card-h"><h3>Zones</h3></div><div id="zoneList"></div></section>
-        </div>
-        <section class="card tight"><div class="card-h"><h3>How alerts work</h3></div><div id="p-rules"></div></section>
-      </section>
-
-      <!-- ---------- scenario lab ---------- -->
-      <section class="view" id="v-lab" aria-labelledby="h-lab" hidden>
-        <header class="pagehead"><h2 id="h-lab">Scenario lab</h2><p>Switch to a different day, or send your own frame or fault and watch how the analyst reacts.</p></header>
-        <section class="card"><div class="card-h"><h3>Choose a day</h3></div><div class="scen" id="scenarioCards" role="radiogroup" aria-label="Day to replay"></div></section>
-        <section class="card">
-          <div class="card-h"><h3>Inject a frame or a fault</h3></div>
-          <form class="form" id="injectForm" autocomplete="off">
-            <div class="row">
-              <div class="field" style="width:104px"><label for="iTime">Time</label><input class="in num" id="iTime" inputmode="numeric" placeholder="HH:MM" maxlength="5"></div>
-              <div class="field" style="flex:1;min-width:200px"><label for="iLoc">Drone location (optional)</label>
-                <select class="in" id="iLoc"><option value="">Keep current</option></select></div>
-            </div>
-            <div class="field"><label for="iText">What the camera sees</label>
-              <textarea class="in" id="iText" rows="2" maxlength="600" placeholder="e.g. Person in dark hoodie climbing rear fence"></textarea></div>
-            <div class="field"><span class="lab">Try a scene</span><div class="chips" id="sceneChips"></div></div>
-            <div class="field"><span class="lab">Or break the drone</span><div class="chips" id="faultChips"></div></div>
-            <div class="row"><button class="btn primary" type="submit">Send to the analyst</button><span class="sub" id="injectMsg" role="status"></span></div>
+        <section class="panel" id="p-alerts" role="tabpanel"></section>
+        <section class="panel" id="p-subjects" role="tabpanel" hidden></section>
+        <section class="panel" id="p-frames" role="tabpanel" hidden></section>
+        <section class="panel" id="p-ask" role="tabpanel" hidden>
+          <form id="askForm" class="row" autocomplete="off">
+            <input id="askIn" class="in grow" maxlength="400" placeholder="e.g. When did the person in the hoodie appear?" aria-label="Ask about this video">
+            <button class="btn primary" type="submit">Ask</button>
           </form>
+          <div class="chips" id="askChips"></div>
+          <div id="chat" class="chat" aria-live="polite"></div>
         </section>
-      </section>
+      </div>
+    </div>
+  </section>
 
-      <!-- ---------- model accuracy ---------- -->
-      <section class="view" id="v-eval" aria-labelledby="h-eval" hidden>
-        <header class="pagehead"><h2 id="h-eval">Model accuracy</h2><p>How well the detector and the alert rules do on hand-written tests.</p></header>
-        <section class="panel" id="p-eval"></section>
-      </section>
-
-      <!-- ---------- settings ---------- -->
-      <section class="view" id="v-settings" aria-labelledby="h-settings" hidden>
-        <header class="pagehead"><h2 id="h-settings">Settings</h2><p>Alerts, appearance and exports. Settings stay in this browser.</p></header>
-        <div class="grid g-settings">
-          <section class="card">
-            <div class="card-h"><h3>Alerts</h3></div>
-            <label class="switch"><input type="checkbox" id="sound" role="switch"><span class="trk"></span><span class="tx"><b>Sound alerts</b><small>Play a tone when a high or critical alert is raised.</small></span></label>
-            <label class="switch"><input type="checkbox" id="pauseCrit" role="switch"><span class="trk"></span><span class="tx"><b>Pause on critical</b><small>Stop playback and open the alert the moment one is raised.</small></span></label>
-          </section>
-          <section class="card">
-            <div class="card-h"><h3>Appearance</h3></div>
-            <span class="seg" id="themeSeg" role="group" aria-label="Colour theme">
-              <button type="button" data-theme-set="dark" aria-pressed="false">Dark</button>
-              <button type="button" data-theme-set="light" aria-pressed="false">Light</button>
-              <button type="button" data-theme-set="auto" aria-pressed="false">Match device</button>
-            </span>
-          </section>
-          <section class="card">
-            <div class="card-h"><h3>Reports and exports</h3></div>
-            <p class="sub note" style="margin-top:0">The report is a printable page. The export is every frame, log line, alert and object as JSON.</p>
-            <div class="row"><a class="btn" id="report2" href="/api/report" target="_blank" rel="noopener">Open the day report</a><a class="btn" id="export" href="/api/export" download>Download JSON</a></div>
-          </section>
-          <section class="card">
-            <div class="card-h"><h3>Keyboard</h3></div>
-            <dl class="keys"><div><dt><kbd>Space</kbd></dt><dd>Play or pause the patrol</dd></div><div><dt><kbd>Esc</kbd></dt><dd>Close a frame or the menu</dd></div></dl>
-          </section>
-        </div>
-      </section>
-
-      <p class="foot">Frames are simulated as text descriptions, standing in for the output of a vision model. Everything downstream (identity tracking, rules, index, questions) works the same way on real captions.</p>
-    </main>
-  </div>
+  <p class="foot">Frames are described by a vision model, so treat alerts as leads to check, not proof. Identity is by appearance label only (no face recognition).</p>
 </div>
-
-<!-- shared widgets: moved into whichever page shows them -->
-<div id="park" hidden>
-  <div id="planBox">
-    <svg id="plan" class="plan" viewBox="0 0 184 136" role="img" aria-label="Plan of the site with drone and detected objects"></svg>
-    <ul class="legend" id="legend"></ul>
-  </div>
-  <div id="camBox"><canvas id="cam" class="cam" role="img" aria-label="Simulated top-down camera feed from the drone, with detected objects boxed and labelled"></canvas></div>
-</div>
-
-<dialog id="dlg" aria-labelledby="dlgT">
-  <div class="dlg-h"><h3 id="dlgT">Frame</h3>
-    <div class="row"><button class="btn quiet" id="dPrev" type="button">Previous frame</button><button class="btn quiet" id="dNext" type="button">Next frame</button><button class="btn" id="dClose" type="button">Close</button></div></div>
-  <div class="dlg-b" id="dlgB"></div>
-</dialog>
-
-<div id="tip" role="tooltip"></div>
-<div id="toast" aria-live="polite"></div>
-<div class="sr" id="live" aria-live="assertive"></div>
+<script src="/static/aggregate.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>
