@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: skywatch
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: ANTHROPIC_API_KEY   # optional: lets Claude polish the summary and answer open questions
+        sync: false
