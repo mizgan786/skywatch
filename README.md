@@ -20,7 +20,7 @@ frame text ┘                         │                                      
 ```bash
 pip install -r requirements.txt
 uvicorn skywatch.server:app --port 8000      # open http://localhost:8000
-pip install -r requirements-dev.txt && pytest # 72 tests
+pip install -r requirements-dev.txt && pytest # 79 tests
 ```
 
 Open the page and the simulated day (00:00 to 23:59, 9 patrols) starts playing. Use **Skip to end**, click the timeline to jump to any time, or open **Inject a frame or a fault** to type your own frame ("Person climbing rear fence") or break the drone (battery 12%, GPS lost, leaves geofence).
@@ -35,6 +35,22 @@ Open the page and the simulated day (00:00 to 23:59, 9 patrols) starts playing. 
 - **Hardening.** Per-IP rate limits (429), body size limit, gzip, security headers, idle-session expiry, a resync when the server restarts, and automatic retry with backoff in the browser.
 - **Day report** (`/api/report`): a printable HTML summary with every dynamic string escaped. Optional alert sound and an "unacknowledged for N min" badge on high and critical alerts.
 - Speed: a 513-tick busy day is ingested in about 0.2 s; questions answer in under 20 ms.
+
+## Analyze a real video
+
+Click **Analyze a video**, pick an MP4 or WebM, and choose how many frames to sample (4 to 60), the site clock it starts at, the minutes between frames and where the camera is. The browser pulls evenly spaced frames out of the video and shrinks them (the video itself never leaves the browser). The server asks a vision model to describe each frame in plain words; that text then goes through the same detector, tracker, rules and index as the simulated day, so logs, alerts, the frame index, the summary and the question box all work on your video. The frame dialog shows the real image next to what the analyst saw in it.
+
+Set one environment variable on the server:
+
+| Variable | Meaning |
+| --- | --- |
+| `OPENAI_API_KEY` | Turns video analysis on (OpenAI first). `ANTHROPIC_API_KEY` works too, as a fallback. |
+| `SKYWATCH_VISION_MODEL` | Optional. Default `gpt-4o-mini` (OpenAI) or `claude-haiku-5-5` (Anthropic). |
+| `SKYWATCH_VISION_DETAIL` | Optional. `auto` (default), `low` (cheapest) or `high`. |
+| `SKYWATCH_MAX_VIDEO_FRAMES` | Optional. Frames allowed per visitor session, default 90. |
+| `SKYWATCH_MAX_VIDEO_FRAMES_PER_DAY` | Optional. Frames allowed per day across all visitors, default 600. This protects your API credit on a public link. |
+
+Never put the key in the code or a zip. Set it in the host's dashboard. Without a key the rest of the app works and the dialog explains that video analysis is not switched on.
 
 ## Deploy
 
@@ -76,4 +92,4 @@ Index  "show all truck events"  ->  17 events for Blue Ford F150 and White Tata 
 
 ## Tests
 
-`pytest` runs 72 tests: detector parsing, pipeline behaviour (truck logging, midnight alerts, escalation, identity, drone faults), the index, the agent, the API, and a full-day regression of the scenario.
+`pytest` runs 79 tests: detector parsing, pipeline behaviour (truck logging, midnight alerts, escalation, identity, drone faults), the index, the agent, the API, and a full-day regression of the scenario.

@@ -33,6 +33,7 @@
         <button type="button" data-speed="2" aria-pressed="false">Fast</button>
       </span>
       <label class="sel" for="scenario">Day <select id="scenario" class="in"><option>Standard day</option></select></label>
+      <button class="btn video-btn" id="videoBtn" type="button">Analyze a video</button>
       <button class="btn" id="skip" type="button">Skip to end</button>
       <button class="btn quiet" id="reset" type="button">Replay day</button>
       <label class="check"><input type="checkbox" id="pauseCrit"> Pause on critical</label>
@@ -122,6 +123,25 @@
   <div class="dlg-h"><h3 id="dlgT">Frame</h3>
     <div class="row"><button class="btn quiet" id="dPrev" type="button">Previous frame</button><button class="btn quiet" id="dNext" type="button">Next frame</button><button class="btn" id="dClose" type="button">Close</button></div></div>
   <div class="dlg-b" id="dlgB"></div>
+</dialog>
+
+<dialog id="vdlg" aria-labelledby="vdT">
+  <div class="dlg-h"><h3 id="vdT">Analyze a video</h3><button class="btn" id="vClose" type="button">Close</button></div>
+  <div class="dlg-b">
+    <p class="sub" id="vNote" style="margin-top:0"></p>
+    <div class="field"><label for="vFile">Video file</label><input class="in" id="vFile" type="file" accept="video/*"></div>
+    <video id="vPrev" class="vprev" muted playsinline controls hidden></video>
+    <div class="vset">
+      <div class="field"><label for="vN">Frames to analyze</label><input class="in num" id="vN" type="number" min="4" max="60" value="24"></div>
+      <div class="field"><label for="vStart">Site clock starts at</label><input class="in num" id="vStart" value="09:00" maxlength="5" inputmode="numeric"></div>
+      <div class="field"><label for="vStep">Minutes between frames</label><input class="in num" id="vStep" type="number" min="1" max="30" value="1"></div>
+      <div class="field"><label for="vLoc">Camera is at</label><select class="in" id="vLoc"></select></div>
+    </div>
+    <p class="sub">Frames are picked evenly across the video. Each one is one step on the site clock, so 24 frames at 1 minute covers 24 minutes. Raise the minutes between frames for a longer period; loitering and unattended-object rules count site minutes. The video stays in your browser; only small still frames are sent to the vision model.</p>
+    <div class="row"><button class="btn primary" id="vGo" type="button" disabled>Analyze video</button><button class="btn" id="vStop" type="button" hidden>Stop</button><span class="sub" id="vMsg" role="status"></span></div>
+    <progress id="vProg" max="1" value="0" hidden></progress>
+    <ol class="vlist" id="vList"></ol>
+  </div>
 </dialog>
 
 <div id="tip" role="tooltip"></div>

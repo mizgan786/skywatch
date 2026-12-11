@@ -102,6 +102,7 @@ const untip = () => tipEl.classList.remove('on');
 /* ------------------------------------------------------------- playback */
 function setPlaying(v) { S.playing = v; renderControls(); }
 async function play() {
+  if (S.scenario === 'video') { await changeScenario('standard'); return; }   // the simulated day replaces the uploaded video
   if (S.state && S.state.done) await resetDay();
   setPlaying(true);
   loop();
@@ -594,7 +595,8 @@ async function openFrame(id) {
     $('#dlgT').textContent = `Frame at ${f.time}`;
     const det = f.detections.length ? `<table class="tbl"><thead><tr><th>Detected</th><th>Kind</th><th>Role</th><th>Doing</th><th>Details</th></tr></thead><tbody>` +
       f.detections.map(d => `<tr><td><b>${esc(d.label)}</b><div class="dim">${esc(d.entity_id || '')}</div></td><td>${esc(d.kind)}, ${esc(d.type)}</td><td>${esc(d.role)}</td><td>${esc((d.activities || []).join(', ') || '-')}</td><td class="dim">${esc([d.plate && 'plate ' + d.plate, ...(d.attrs || [])].filter(Boolean).join(', ') || '-')}</td></tr>`).join('') + '</tbody></table>' : '<p class="sub">Nothing notable was detected in this frame.</p>';
-    $('#dlgB').innerHTML = `<p class="cap">${esc(f.text)}</p>` +
+    const im = V.thumbs.get(f.id);
+    $('#dlgB').innerHTML = (im ? `<img class="fimg" src="${im}" alt="The video frame as the analyst saw it">` : '') + `<p class="cap">${esc(f.text)}</p>` +
       `<p class="sub">Drone over ${esc(f.zone_name || 'unknown')} at ${f.alt != null ? Math.round(f.alt) + ' m' : 'unknown altitude'}. Indexed ${f.id} of the day.</p>` +
       `<h4>Detections in the index</h4>${det}` +
       `<h4>Alerts raised on this frame</h4>${f.alerts.length ? f.alerts.map(a => `<p style="margin:4px 0">${sevTag(a.severity)} ${esc(a.message)}<br><span class="sub">${esc(a.detail || '')}</span></p>`).join('') : '<p class="sub">None.</p>'}` +
@@ -668,8 +670,13 @@ function bind() {
     try { while (!S.state.done) { const r = await api('/api/step', { method: 'POST', body: { n: 400 } }); applyTicks(r.ticks, r.state, true); } } catch (e) { toast(e.message); }
     renderAll(true); fetchSummary(true);
   });
-  $('#reset').addEventListener('click', async () => { await resetDay(); play(); });
+  $('#reset').addEventListener('click', async () => { if (S.scenario === 'video') { await changeScenario('standard'); return; } await resetDay(); play(); });
   $('#pauseCrit').addEventListener('change', e => { S.pauseCrit = e.target.checked; });
+  $('#videoBtn').addEventListener('click', () => openVideoDlg().catch(e => toast(e.message)));
+  $('#vClose').addEventListener('click', () => { if (!V.running) $('#vdlg').close(); else toast('Stop the analysis first, or wait for it to finish.'); });
+  $('#vFile').addEventListener('change', onVideoFile);
+  $('#vGo').addEventListener('click', () => runVideo().catch(e => videoFail(e)));
+  $('#vStop').addEventListener('click', () => { V.stop = true; $('#vMsg').textContent = 'Stopping after this frame…'; });
   $('#sound').addEventListener('change', e => { S.sound = e.target.checked; if (S.sound) beep(1); });
   $('#scenario').addEventListener('change', e => changeScenario(e.target.value).catch(err => toast(err.message)));
   $('#theme').addEventListener('click', () => { const order = ['auto', 'light', 'dark']; applyTheme(order[(order.indexOf(store.get('skywatch.theme') || 'auto') + 1) % 3]); });
@@ -957,6 +964,25 @@ function frame(ts) {
 /* ------------------------------------------------------------- live camera */
 const CAM_RANK = ['#8fe3d6', '#8fe3d6', '#fbb315', '#f18a59', '#ff5a5c'];   // idx = alert_rank + 1
 let scan = null;
+function drawVideoCam(g, w, h) {
+  g.fillStyle = '#0b1115'; g.fillRect(0, 0, w, h);
+  const im = V.img;
+  if (im && im.complete && im.naturalWidth) {
+    const r = Math.max(w / im.naturalWidth, h / im.naturalHeight), iw = im.naturalWidth * r, ih = im.naturalHeight * r;
+    g.drawImage(im, (w - iw) / 2, (h - ih) / 2, iw, ih);
+  }
+  g.font = '600 11.5px system-ui,sans-serif'; g.textBaseline = 'top'; g.fillStyle = '#f1f5f6';
+  g.fillStyle = 'rgba(8,14,18,0.7)'; g.fillRect(0, 0, w, 24);
+  g.fillStyle = '#f1f5f6'; g.fillText(V.cur ? `YOUR VIDEO   ${V.cur.time}` : 'YOUR VIDEO   waiting for the first frame', 10, 6);
+  if (V.cur && V.cur.caption) {
+    const words = V.cur.caption.split(' '), lines = []; let cur = '';
+    for (const wd of words) { if (g.measureText(cur + ' ' + wd).width > w - 20) { lines.push(cur); cur = wd; } else cur += (cur ? ' ' : '') + wd; }
+    if (cur) lines.push(cur);
+    const shown = lines.slice(0, 3), bh = shown.length * 15 + 10;
+    g.fillStyle = 'rgba(8,14,18,0.78)'; g.fillRect(0, h - bh, w, bh);
+    g.fillStyle = '#f1f5f6'; shown.forEach((l, i) => g.fillText(l, 10, h - bh + 6 + i * 15));
+  }
+}
 function drawCam(ts) {
   const c = $('#cam');
   if (!c || !S.state || !S.zones) return;
@@ -966,6 +992,11 @@ function drawCam(ts) {
   if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); c.style.height = h + 'px'; scan = null; }
   const g = c.getContext('2d');
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (S.scenario === 'video') {
+    drawVideoCam(g, w, h);
+    const sub = $('#camSub'); if (sub && sub.textContent !== 'your video') sub.textContent = 'your video';
+    return;
+  }
   const D = M.drone, st = S.state, flying = D.fly > 0.5;
   const night = st.period === 'night', dusk = st.period === 'after_hours';
   const vw = flying ? Math.max(38, Math.min(84, D.alt * 1.8)) : 34;
@@ -1099,7 +1130,8 @@ async function loadScenarios() {
 async function changeScenario(name) {
   pause();
   const st = await api('/api/scenario', { method: 'POST', body: { name } });
-  S.scenario = name; S.state = st; S.epoch = st.epoch; M.snap = true;
+  S.scenario = name; S.state = st; S.epoch = st.epoch; M.snap = true; V.cur = null; V.thumbs.clear(); $('#scenario option[value="video"]')?.remove();
+  $('#scenario').value = name;
   S.alerts = []; S.logs = []; S.tel = []; S.entities = []; S.chat = []; S.summaryKey = ''; S.evalData = null;
   S.fx = { rows: [], total: 0, entity: null, entityLabel: '', loaded: false };
   $('#summary').textContent = 'Press play to start the patrol. The summary writes itself as the drone reports in.';
@@ -1108,6 +1140,101 @@ async function changeScenario(name) {
   const info = S.scenarios.find(x => x.id === name);
   toast(info ? `${info.label}: ${info.blurb}` : 'Scenario changed', 4200);
   play();
+}
+
+/* -------------------------------------------------------- video analysis */
+const V = { running: false, stop: false, status: null, thumbs: new Map(), cur: null, img: null, url: null };
+async function openVideoDlg() {
+  V.status = await api('/api/video/status');
+  $('#vLoc').innerHTML = '<option value="">Unknown place</option>' + S.zones.zones.filter(z => z.id !== 'dock_station').map(z => `<option value="${esc(z.name.toLowerCase())}">${esc(z.name)}</option>`).join('');
+  $('#vN').max = Math.min(60, V.status.max_frames);
+  $('#vNote').innerHTML = V.status.available
+    ? `Pick a video and the analyst will describe frames from it, then log, alert and index them like any other patrol. Using ${esc(V.status.provider)} (${esc(V.status.model)}).`
+    : 'Video analysis is not switched on for this server yet. The owner needs to add an OPENAI_API_KEY environment variable and redeploy.';
+  $('#vGo').disabled = !V.status.available || !$('#vFile').files.length;
+  if (!$('#vdlg').open) $('#vdlg').showModal();
+}
+function onVideoFile() {
+  const f = $('#vFile').files[0], v = $('#vPrev');
+  if (V.url) URL.revokeObjectURL(V.url);
+  if (!f) { v.hidden = true; $('#vGo').disabled = true; return; }
+  V.url = URL.createObjectURL(f);
+  v.src = V.url; v.hidden = false;
+  $('#vMsg').textContent = 'Loading the video…';
+  v.onloadedmetadata = () => {
+    const d = v.duration;
+    $('#vMsg').textContent = Number.isFinite(d) ? `${Math.round(d)} s long.` : 'This video does not report its length. Try an MP4.';
+    $('#vGo').disabled = !(V.status && V.status.available && Number.isFinite(d) && d > 0.5);
+  };
+  v.onerror = () => { $('#vMsg').textContent = 'Your browser cannot play this file. Try an MP4 (H.264) or WebM.'; $('#vGo').disabled = true; };
+}
+function seekVideo(v, t) {
+  return new Promise(res => {
+    const done = () => { v.removeEventListener('seeked', done); clearTimeout(to); res(); };
+    const to = setTimeout(done, 5000);
+    v.addEventListener('seeked', done);
+    v.currentTime = Math.max(0, Math.min(t, v.duration - 0.05));
+  });
+}
+function grab(v, maxW, q) {
+  const r = Math.min(1, maxW / v.videoWidth), c = document.createElement('canvas');
+  c.width = Math.max(2, Math.round(v.videoWidth * r)); c.height = Math.max(2, Math.round(v.videoHeight * r));
+  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', q);
+}
+function videoFail(e) {
+  V.running = false; $('#vStop').hidden = true; $('#vGo').hidden = false; $('#vProg').hidden = true;
+  $('#vMsg').textContent = e.message || String(e);
+}
+async function runVideo() {
+  const v = $('#vPrev'), list = $('#vList');
+  const n = Math.max(4, Math.min(+$('#vN').max, Math.floor(+$('#vN').value) || 24));
+  const step = Math.max(1, Math.min(30, Math.floor(+$('#vStep').value) || 1));
+  const start = parseTime($('#vStart').value);
+  if (start === null) { $('#vMsg').textContent = 'Enter the start time as HH:MM, for example 09:00.'; return; }
+  if (start + (n - 1) * step > 1439) { $('#vMsg').textContent = `${n} frames every ${step} min from ${$('#vStart').value} runs past midnight. Lower the frames, the minutes, or the start time.`; return; }
+  const loc = $('#vLoc').value || null;
+  pause();
+  const st = await api('/api/video/start', { method: 'POST' });
+  S.scenario = 'video'; S.state = st; S.epoch = st.epoch; M.snap = true; V.thumbs.clear(); V.cur = null; V.img = null;
+  S.alerts = []; S.logs = []; S.tel = []; S.entities = []; S.chat = []; S.summaryKey = ''; S.evalData = null;
+  S.fx = { rows: [], total: 0, entity: null, entityLabel: '', loaded: false };
+  const sel = $('#scenario');
+  if (!sel.querySelector('option[value="video"]')) sel.insertAdjacentHTML('beforeend', '<option value="video">Your video</option>');
+  sel.value = 'video';
+  $('#summary').textContent = 'Analyzing your video. The summary writes itself as frames are described.';
+  $('#summaryMeta').textContent = '';
+  renderAll(true);
+  list.innerHTML = ''; V.running = true; V.stop = false;
+  $('#vGo').hidden = true; $('#vStop').hidden = false; $('#vProg').hidden = false; $('#vProg').value = 0;
+  let done = 0, skipped = 0;
+  for (let k = 0; k < n && !V.stop; k++) {
+    $('#vMsg').textContent = `Describing frame ${k + 1} of ${n}…`;
+    await seekVideo(v, v.duration * (k + 0.5) / n);
+    const big = grab(v, 768, 0.72), small = grab(v, 360, 0.6), time = fmt(start + k * step);
+    let res = null, err = null;
+    for (let attempt = 0; attempt < 2 && !res; attempt++) {
+      try { res = await api('/api/video/frame', { method: 'POST', body: { time, image: big, location: loc } }); }
+      catch (e) { err = e; if (/key|set up|limit|quota|model|not available|rejected/i.test(e.message)) break; await sleep(1200); }
+    }
+    if (!res) {
+      if (k === 0 || /key|set up|limit|quota|model|not available|rejected/i.test(err.message)) throw err;
+      skipped++; list.insertAdjacentHTML('afterbegin', `<li><span class="t">${time}</span><span class="dim">Skipped: ${esc(err.message)}</span></li>`);
+      continue;
+    }
+    done++;
+    V.thumbs.set(res.tick.frame_id, small);
+    V.cur = { time, caption: res.caption }; V.img = new Image(); V.img.src = small;
+    const fresh = applyTicks([res.tick], res.state, true);
+    renderAll(true);
+    $('#vProg').value = (k + 1) / n;
+    list.insertAdjacentHTML('afterbegin', `<li><img src="${small}" alt=""><div><span class="t">${time}</span>${fresh.length ? ' ' + fresh.map(a => sevTag(a.severity)).join(' ') : ''}<br>${esc(res.caption)}</div></li>`);
+  }
+  V.running = false; $('#vStop').hidden = true; $('#vGo').hidden = false; $('#vProg').hidden = true;
+  $('#vMsg').textContent = `${V.stop ? 'Stopped' : 'Finished'}: ${done} frame${done === 1 ? '' : 's'} analyzed${skipped ? `, ${skipped} skipped` : ''}.`;
+  fetchSummary(true);
+  showTab('alerts');
+  toast(`Video analyzed: ${S.state.counts.alerts} alert${S.state.counts.alerts === 1 ? '' : 's'}, ${S.state.entities} object${S.state.entities === 1 ? '' : 's'}.`, 5000);
 }
 
 /* ---------------------------------------------------------------- boot */

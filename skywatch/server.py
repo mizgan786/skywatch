@@ -7,6 +7,7 @@ each other. Sessions live in memory and are evicted least-recently-used.
 from __future__ import annotations
 
 import html
+import os
 import re
 import threading
 import time
@@ -21,7 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import config, evaluate, ontology as O, scenario
+from . import config, evaluate, llm, ontology as O, scenario
 from .agent import Agent
 from .config import RANK, fmt
 from .pipeline import Session
@@ -32,7 +33,10 @@ MAX_SESSIONS = 80
 SID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
 
 SESSION_TTL = 3 * 3600          # idle sessions are dropped after three hours
-MAX_BODY = 64 * 1024            # no endpoint needs more than this
+MAX_BODY = 64 * 1024            # most endpoints need far less than this
+MAX_FRAME_BODY = 1_800_000      # one JPEG video frame, base64 in JSON
+VIDEO_FRAMES_PER_SESSION = int(os.environ.get("SKYWATCH_MAX_VIDEO_FRAMES", "90"))
+VIDEO_FRAMES_PER_DAY = int(os.environ.get("SKYWATCH_MAX_VIDEO_FRAMES_PER_DAY", "600"))   # protects the owner's API credit
 RATE_PER_MIN = 900              # per client, all endpoints (dashboard playback is chatty)
 RATE_HEAVY_PER_MIN = 90         # ingest / ask / scenario / reset
 
@@ -59,6 +63,7 @@ class Bundle:
         self.day = day_for("standard")
         self.epoch = uuid.uuid4().hex[:8]     # changes on reset / scenario change so clients can resync
         self.pos = 0
+        self.video_frames = 0
         self.lock = threading.RLock()
         self.touched = time.time()
         self.chat = []
@@ -96,6 +101,12 @@ class IngestReq(BaseModel):
     text: Optional[str] = Field(None, max_length=600)
     location: Optional[str] = Field(None, max_length=60)
     telemetry: Optional[dict] = None
+
+
+class VideoFrameReq(BaseModel):
+    time: str = Field(..., max_length=12)
+    image: str = Field(..., max_length=MAX_FRAME_BODY)
+    location: Optional[str] = Field(None, max_length=60)
 
 
 class AskReq(BaseModel):
@@ -295,6 +306,73 @@ def ingest(req: IngestReq, sid: str = "default"):
         out = _compact(res, b)
         out["late"] = minute < b.session.last_minute
         return {"tick": out, "state": state_of(b)}
+
+
+VISION = llm.Vision()
+_DAILY = {"day": "", "n": 0}
+_DLOCK = threading.Lock()
+
+
+def _daily_take():
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    with _DLOCK:
+        if _DAILY["day"] != today:
+            _DAILY.update(day=today, n=0)
+        if _DAILY["n"] >= VIDEO_FRAMES_PER_DAY:
+            return False
+        _DAILY["n"] += 1
+        return True
+
+
+@app.get("/api/video/status")
+def video_status(sid: str = "default"):
+    b = bundle(sid)
+    return {"available": VISION.available, "provider": VISION.provider, "model": VISION.model if VISION.available else None,
+            "max_frames": VIDEO_FRAMES_PER_SESSION, "used": b.video_frames, "active": b.scenario == "video"}
+
+
+@app.post("/api/video/start")
+def video_start(sid: str = "default"):
+    """Begin a video analysis: an empty index, no simulated day. Frames then arrive through /api/video/frame."""
+    b = bundle(sid)
+    with b.lock:
+        b.session.reset()
+        b.agent = Agent(b.session)
+        b.scenario = "video"
+        b.day = []
+        b.pos = 0
+        b.video_frames = 0
+        b.epoch = uuid.uuid4().hex[:8]
+        return state_of(b)
+
+
+@app.post("/api/video/frame")
+def video_frame(req: VideoFrameReq, sid: str = "default"):
+    """Describe one frame with the vision model, then run that description through the normal pipeline."""
+    b = bundle(sid)
+    if not VISION.available:
+        raise HTTPException(503, "Video analysis is not set up on this server. Add OPENAI_API_KEY as an environment variable.")
+    if b.scenario != "video":
+        raise HTTPException(409, "Start a video analysis first.")
+    try:
+        config.parse_hhmm(req.time)
+        llm.parse_data_url(req.image)           # validate before spending anything
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except llm.VisionError as e:
+        raise HTTPException(e.status, str(e))
+    if b.video_frames >= VIDEO_FRAMES_PER_SESSION:
+        raise HTTPException(429, f"Frame limit reached for this session ({VIDEO_FRAMES_PER_SESSION}). Reset to start again.")
+    if not _daily_take():
+        raise HTTPException(429, "The daily video analysis limit for this demo has been reached. Try again tomorrow.")
+    try:
+        caption = VISION.caption(req.image)
+    except llm.VisionError as e:
+        raise HTTPException(e.status, str(e))
+    b.video_frames += 1
+    res = ingest(IngestReq(time=req.time, text=caption, location=req.location), sid)
+    res["caption"] = caption
+    return res
 
 
 @app.get("/api/frames")
@@ -542,10 +620,10 @@ def _allow(key, per_min):
         return True
 
 
-_HEAVY = ("/api/ingest", "/api/ask", "/api/scenario", "/api/reset")
+_HEAVY = ("/api/ingest", "/api/ask", "/api/scenario", "/api/reset", "/api/video")
 _HEADERS = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "SAMEORIGIN",
             "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-                                       "font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self' https://*.hf.space"}
+                                       "font-src https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'self' https://*.hf.space"}
 
 
 @app.middleware("http")
@@ -559,7 +637,8 @@ async def guard(request: Request, call_next):
             return JSONResponse({"detail": "Too many requests. Slow down a little and retry."}, status_code=429,
                                 headers={"Retry-After": "5"})
         try:
-            if int(request.headers.get("content-length", "0") or 0) > MAX_BODY:
+            limit = MAX_FRAME_BODY + 4096 if path == "/api/video/frame" else MAX_BODY
+            if int(request.headers.get("content-length", "0") or 0) > limit:
                 return JSONResponse({"detail": "Request body too large."}, status_code=413)
         except ValueError:
             return JSONResponse({"detail": "Bad content-length."}, status_code=400)
