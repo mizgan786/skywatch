@@ -1,94 +1,326 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SkyWatch: video analyzer</title>
 <meta name="description" content="Drop in any security or drone video. SkyWatch watches it frame by frame, logs who and what appears, raises alerts and answers questions about it.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b6e6e'/%3E%3Cpath d='M16 6 25 24 16 20 7 24z' fill='%23fff'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#07111b">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%235b8cff'/%3E%3Cpath d='M16 6 25 24 16 20 7 24z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Instrument+Sans:wght@400..700&display=swap">
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-<div class="app">
-  <header class="mast">
-    <div class="brand"><h1>SkyWatch</h1><p>Security video analyzer</p></div>
-    <button class="btn quiet" id="newVideo" type="button" hidden>Analyze another video</button>
-  </header>
+<div class="shell">
 
-  <div id="banner" class="banner" role="alert" hidden></div>
-
-  <!-- Step 1: pick a video -->
-  <section id="pick" class="card pick">
-    <label id="drop" class="drop" for="file" tabindex="0">
-      <strong>Drop a video here, or click to choose one</strong>
-      <span>Any length, any size. MP4, MOV, WebM and most other formats your browser can play.</span>
-      <span class="sub">The video stays on your device. Only small still frames are sent for analysis.</span>
-    </label>
-    <input type="file" id="file" accept="video/*" hidden>
-
-    <div id="chosen" class="chosen" hidden>
-      <div class="fileinfo"><strong id="fName"></strong><span class="sub" id="fMeta"></span></div>
-      <div class="opts">
-        <label class="field">Look at a frame every
-          <select id="interval" class="in"></select>
-        </label>
-        <label class="field grow">What is this footage? <span class="sub">(optional, helps the analyst)</span>
-          <input id="context" class="in" maxlength="500" placeholder="e.g. Night camera on the rear fence of a logistics yard">
-        </label>
-      </div>
-      <p class="sub" id="estimate"></p>
-      <div class="row"><button class="btn primary" id="start" type="button">Analyze video</button></div>
-    </div>
-  </section>
-
-  <!-- Step 2: results -->
-  <section id="work" hidden>
-    <div class="status card" id="statusCard">
-      <div class="bar"><i id="barFill"></i></div>
-      <div class="row spread">
-        <span id="statusText" role="status"></span>
-        <button class="btn" id="stop" type="button">Stop</button>
-      </div>
+  <!-- ============================================================ sidebar -->
+  <aside class="side" id="side" aria-label="Main">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9"/><path d="M16 6 25 24 16 20 7 24z"/></svg>
+      <div><b>SkyWatch</b><span>Security video analyzer</span></div>
     </div>
 
-    <div class="grid">
-      <div class="col-l">
-        <div class="card">
-          <video id="player" controls playsinline preload="metadata"></video>
-          <svg id="strip" class="strip" role="img" aria-label="Timeline of the video, coloured by concern level"></svg>
-          <p class="strip-cap sub"><span><i class="dot c-none"></i>Routine</span><span><i class="dot c-low"></i>Note</span><span><i class="dot c-medium"></i>Warning</span><span><i class="dot c-high"></i>High</span><span><i class="dot c-critical"></i>Critical</span><span>Click the timeline to jump</span></p>
-        </div>
-        <div class="card">
-          <h2>Summary</h2>
-          <p id="summary" class="summary sub">The summary is written when the analysis finishes.</p>
-          <div class="row"><button class="btn quiet" id="dl" type="button" disabled>Download report</button></div>
-        </div>
-      </div>
+    <nav class="nav" id="nav">
+      <p class="grp">Monitor</p>
+      <button type="button" data-view="overview"><i class="radio"></i><span>Overview</span></button>
+      <button type="button" data-view="video"><i class="radio"></i><span>Video Analysis</span></button>
+      <button type="button" data-view="events"><i class="radio"></i><span>Event Logs</span></button>
+      <button type="button" data-view="alerts"><i class="radio"></i><span>Security Alerts</span><em class="badge hot" id="nAlerts" data-n="0">0</em></button>
+      <button type="button" data-view="frames"><i class="radio"></i><span>Frame Explorer</span><em class="badge" id="nFrames" data-n="0">0</em></button>
 
-      <div class="col-r">
-        <div class="tabs" role="tablist" aria-label="Views" id="tabs">
-          <button role="tab" aria-selected="true" data-tab="alerts">Alerts <span class="n" id="nAlerts">0</span></button>
-          <button role="tab" aria-selected="false" data-tab="subjects">Subjects <span class="n" id="nSubjects">0</span></button>
-          <button role="tab" aria-selected="false" data-tab="frames">Frames <span class="n" id="nFrames">0</span></button>
-          <button role="tab" aria-selected="false" data-tab="ask">Ask</button>
+      <p class="grp">Investigate</p>
+      <button type="button" data-view="subjects"><i class="radio"></i><span>Subjects</span><em class="badge" id="nSubjects" data-n="0">0</em></button>
+      <button type="button" data-view="ask"><i class="radio"></i><span>Agent Chat</span></button>
+
+      <p class="grp">Configure</p>
+      <button type="button" data-view="rules"><i class="radio"></i><span>Zones &amp; Rules</span><em class="badge" id="nRules" data-n="0">0</em></button>
+      <button type="button" data-view="reports"><i class="radio"></i><span>Reports</span></button>
+      <button type="button" data-view="settings"><i class="radio"></i><span>Settings</span></button>
+    </nav>
+
+    <div class="engine" id="engine">
+      <div class="row"><i class="led" id="led"></i><b id="engineTitle">Checking engine</b></div>
+      <span class="sub" id="engineSub">Contacting the server</span>
+      <div class="mini" id="miniWrap" hidden><i id="miniFill"></i></div>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim"></div>
+
+  <!-- ============================================================ main -->
+  <div class="main">
+    <header class="top">
+      <button type="button" class="btn icon burger" id="burger" aria-label="Open menu" aria-controls="side"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg></button>
+      <div class="titles"><h1 id="viewTitle">Overview</h1><p id="viewSub">Where the footage stands right now</p></div>
+      <div class="top-right">
+        <span class="filechip" id="fileChip" hidden></span>
+        <button class="btn" id="newVideo" type="button" hidden>Analyze another video</button>
+      </div>
+      <i class="topprog" id="topProg" aria-hidden="true"></i>
+    </header>
+
+    <div class="content">
+      <div id="banner" class="banner" role="alert" hidden></div>
+
+      <!-- ---------------------------------------------------------- Overview -->
+      <section class="view" id="p-overview">
+        <div class="panel hero" id="hero">
+          <div class="hero-text">
+            <h2 class="hero-state" id="heroState">No footage loaded</h2>
+            <p class="hero-sub" id="heroSub">Load a video and SkyWatch will log who and what appears, raise alerts and answer questions about it.</p>
+            <div class="row" id="heroCta"><button class="btn primary" type="button" id="heroPick">Choose a video</button><span class="sub">or drop one anywhere on this page</span></div>
+          </div>
+          <div class="hero-strip" id="heroStripWrap">
+            <svg id="heroStrip" class="strip tall" role="img" aria-label="Concern level across the video"></svg>
+            <div class="axis sub" id="heroAxis"><span>0:00</span><span></span><span></span></div>
+          </div>
         </div>
-        <section class="panel" id="p-alerts" role="tabpanel"></section>
-        <section class="panel" id="p-subjects" role="tabpanel" hidden></section>
-        <section class="panel" id="p-frames" role="tabpanel" hidden></section>
-        <section class="panel" id="p-ask" role="tabpanel" hidden>
-          <form id="askForm" class="row" autocomplete="off">
-            <input id="askIn" class="in grow" maxlength="400" placeholder="e.g. When did the person in the hoodie appear?" aria-label="Ask about this video">
+
+        <div class="stats" id="stats">
+          <div class="stat"><span class="sub">Alerts</span><b id="stAlerts">0</b><span class="sub" id="stAlertsSub">None raised</span></div>
+          <div class="stat"><span class="sub">Subjects</span><b id="stSubjects">0</b><span class="sub" id="stSubjectsSub">Nothing tracked yet</span></div>
+          <div class="stat"><span class="sub">Frames analyzed</span><b id="stFrames">0</b><span class="sub" id="stFramesSub">No analysis yet</span></div>
+          <div class="stat"><span class="sub">Peak concern</span><b id="stPeak">Routine</b><span class="sub" id="stPeakSub">Nothing rated yet</span></div>
+        </div>
+
+        <div class="ov-grid">
+          <div class="panel">
+            <div class="row spread"><h2>Needs attention</h2><button class="link" type="button" data-go="alerts">All alerts</button></div>
+            <div id="ovAlerts"></div>
+          </div>
+          <div class="panel">
+            <h2>What was seen</h2>
+            <div id="ovKinds"></div>
+            <h2 class="gap">Concern mix</h2>
+            <div id="ovMix"></div>
+          </div>
+          <div class="panel wide">
+            <div class="row spread"><h2>Summary</h2><button class="link" type="button" data-go="reports">Reports and exports</button></div>
+            <p id="ovSummary" class="summary sub">The summary is written when the analysis finishes.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---------------------------------------------------------- Video Analysis -->
+      <section class="view" id="p-video" hidden>
+        <section id="pick" class="panel pick">
+          <label id="drop" class="drop" for="file" tabindex="0">
+            <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true"><rect x="6" y="10" width="36" height="28" rx="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M21 19l9 5-9 5z" fill="currentColor"/></svg>
+            <strong>Drop a video here, or click to choose one</strong>
+            <span>Any length, any size. MP4, MOV, WebM and most other formats your browser can play.</span>
+            <span class="sub">The video stays on your device. Only small still frames are sent for analysis.</span>
+          </label>
+          <input type="file" id="file" accept="video/*" hidden>
+
+          <div id="chosen" class="chosen" hidden>
+            <div class="fileinfo"><strong id="fName"></strong><span class="sub" id="fMeta"></span></div>
+            <div class="opts">
+              <label class="field">Look at a frame every
+                <select id="interval" class="in"></select>
+              </label>
+              <label class="field grow"><span>What is this footage? <span class="sub">(optional, helps the analyst)</span></span>
+                <input id="context" class="in" maxlength="500" placeholder="e.g. Night camera on the rear fence of a logistics yard">
+              </label>
+            </div>
+            <p class="sub" id="estimate"></p>
+            <div class="row"><button class="btn primary" id="start" type="button">Analyze video</button></div>
+          </div>
+        </section>
+
+        <section id="work" hidden>
+          <div class="status panel" id="statusCard">
+            <div class="bar"><i id="barFill"></i></div>
+            <div class="row spread">
+              <span id="statusText" role="status"></span>
+              <button class="btn" id="stop" type="button">Stop</button>
+            </div>
+          </div>
+
+          <div class="grid">
+            <div class="col-l">
+              <div class="panel">
+                <video id="player" controls playsinline preload="metadata"></video>
+                <svg id="strip" class="strip" role="img" aria-label="Timeline of the video, coloured by concern level"></svg>
+                <p class="strip-cap sub"><span><i class="dot c-none"></i>Routine</span><span><i class="dot c-low"></i>Note</span><span><i class="dot c-medium"></i>Warning</span><span><i class="dot c-high"></i>High</span><span><i class="dot c-critical"></i>Critical</span><span>Click the timeline to jump</span></p>
+              </div>
+              <div class="panel">
+                <h2>Summary</h2>
+                <p id="summary" class="summary sub">The summary is written when the analysis finishes.</p>
+                <div class="row"><button class="btn" id="dl" type="button" disabled>Download report</button></div>
+              </div>
+            </div>
+            <div class="col-r">
+              <div class="panel">
+                <h2>Latest frames</h2>
+                <div id="liveFeed" class="live"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </section>
+
+      <!-- ---------------------------------------------------------- Event Logs -->
+      <section class="view" id="p-events" hidden>
+        <div class="toolbar" data-bar="events">
+          <button class="chip" type="button" data-f="all" aria-pressed="true">All</button>
+          <button class="chip" type="button" data-f="alert" aria-pressed="false">Alerts</button>
+          <button class="chip" type="button" data-f="rule" aria-pressed="false">Rule hits</button>
+          <button class="chip" type="button" data-f="subject" aria-pressed="false">Subjects</button>
+          <button class="chip" type="button" data-f="error" aria-pressed="false">Failed frames</button>
+          <button class="chip" type="button" data-f="session" aria-pressed="false">This session</button>
+        </div>
+        <div class="panel flush" id="evList"></div>
+      </section>
+
+      <!-- ---------------------------------------------------------- Security Alerts -->
+      <section class="view" id="p-alerts" hidden>
+        <div class="toolbar" data-bar="alerts">
+          <button class="chip" type="button" data-f="open" aria-pressed="true">Open</button>
+          <button class="chip" type="button" data-f="critical" aria-pressed="false">Critical</button>
+          <button class="chip" type="button" data-f="high" aria-pressed="false">High</button>
+          <button class="chip" type="button" data-f="medium" aria-pressed="false">Warning</button>
+          <button class="chip" type="button" data-f="reviewed" aria-pressed="false">Reviewed</button>
+          <button class="chip" type="button" data-f="all" aria-pressed="false">All</button>
+        </div>
+        <div id="alertsList"></div>
+      </section>
+
+      <!-- ---------------------------------------------------------- Frame Explorer -->
+      <section class="view" id="p-frames" hidden>
+        <div class="toolbar" data-bar="frames">
+          <button class="chip" type="button" data-f="all" aria-pressed="true">All frames</button>
+          <button class="chip" type="button" data-f="note" aria-pressed="false">Noted or worse</button>
+          <button class="chip" type="button" data-f="warn" aria-pressed="false">Warnings or worse</button>
+          <button class="chip" type="button" data-f="fail" aria-pressed="false">Failed</button>
+        </div>
+        <div id="framesList" class="fgrid"></div>
+      </section>
+
+      <!-- ---------------------------------------------------------- Subjects -->
+      <section class="view" id="p-subjects" hidden>
+        <div class="toolbar" data-bar="subjects">
+          <button class="chip" type="button" data-f="all" aria-pressed="true">Everything</button>
+          <button class="chip" type="button" data-f="person" aria-pressed="false">People</button>
+          <button class="chip" type="button" data-f="vehicle" aria-pressed="false">Vehicles</button>
+          <button class="chip" type="button" data-f="animal" aria-pressed="false">Animals</button>
+          <button class="chip" type="button" data-f="object" aria-pressed="false">Objects</button>
+          <button class="chip" type="button" data-f="hazard" aria-pressed="false">Hazards</button>
+        </div>
+        <div class="panel" id="subjectsList"></div>
+      </section>
+
+      <!-- ---------------------------------------------------------- Agent Chat -->
+      <section class="view" id="p-ask" hidden>
+        <div class="panel chatpanel">
+          <div id="chatEmpty" class="chat-empty">
+            <svg viewBox="0 0 48 48" width="40" height="40" aria-hidden="true"><path d="M8 12h32v20H22l-8 7v-7H8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+            <strong id="chatEmptyTitle">Analyze a video first</strong>
+            <span class="sub" id="chatEmptySub">Once frames are analyzed you can ask things like "when did the person in the hoodie appear?"</span>
+          </div>
+          <div id="chat" class="chat" aria-live="polite"></div>
+          <div class="chips" id="askChips"></div>
+          <form id="askForm" class="askbar" autocomplete="off">
+            <input id="askIn" class="in grow" maxlength="400" placeholder="Ask about this video" aria-label="Ask about this video">
             <button class="btn primary" type="submit">Ask</button>
           </form>
-          <div class="chips" id="askChips"></div>
-          <div id="chat" class="chat" aria-live="polite"></div>
-        </section>
-      </div>
-    </div>
-  </section>
+        </div>
+      </section>
 
-  <p class="foot">Frames are described by a vision model, so treat alerts as leads to check, not proof. Identity is by appearance label only (no face recognition).</p>
+      <!-- ---------------------------------------------------------- Zones & Rules -->
+      <section class="view" id="p-rules" hidden>
+        <div class="two">
+          <div class="panel">
+            <h2>Zones</h2>
+            <p class="sub lead">Name the areas you care about. Zones are sent to the analyst as areas of interest on the next analysis, and rules can watch one.</p>
+            <form id="zoneForm" class="stack" autocomplete="off">
+              <label class="field">Zone name<input class="in" id="zName" maxlength="40" placeholder="e.g. Loading dock"></label>
+              <label class="field"><span>Words that describe it <span class="sub">(comma separated, optional)</span></span><input class="in" id="zWords" maxlength="120" placeholder="e.g. dock, loading bay, forklift"></label>
+              <div class="row"><button class="btn primary" type="submit">Add zone</button></div>
+            </form>
+            <div id="zoneList" class="rlist"></div>
+          </div>
+          <div class="panel">
+            <h2>Rules</h2>
+            <p class="sub lead">A rule raises an alert whenever a frame matches. Matching looks for your words in the frame descriptions, and skips mentions like "no weapon visible".</p>
+            <form id="ruleForm" class="stack" autocomplete="off">
+              <label class="field">Rule name<input class="in" id="rName" maxlength="50" placeholder="e.g. Person at the fence after hours"></label>
+              <div class="opts">
+                <label class="field">Watch for
+                  <select class="in" id="rKind"><option value="any">Anything</option><option value="person">A person</option><option value="vehicle">A vehicle</option><option value="animal">An animal</option><option value="object">An object</option><option value="hazard">A hazard</option></select>
+                </label>
+                <label class="field">In zone
+                  <select class="in" id="rZone"><option value="">Anywhere</option></select>
+                </label>
+                <label class="field">Raise as
+                  <select class="in" id="rSev"><option value="medium">Warning</option><option value="high" selected>High</option><option value="critical">Critical</option></select>
+                </label>
+              </div>
+              <label class="field"><span>Mentions any of these words <span class="sub">(comma separated, optional)</span></span><input class="in" id="rWords" maxlength="160" placeholder="e.g. climb, ladder, bolt cutters"></label>
+              <p class="sub" id="ruleErr" role="alert"></p>
+              <div class="row"><button class="btn primary" type="submit">Add rule</button></div>
+            </form>
+            <div id="ruleList" class="rlist"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---------------------------------------------------------- Reports -->
+      <section class="view" id="p-reports" hidden>
+        <div class="panel">
+          <h2>Export this analysis</h2>
+          <p class="sub lead" id="repInfo">Nothing to export yet. Analyze a video first.</p>
+          <div class="exports">
+            <div class="export"><b>Report</b><span class="sub">Summary, alerts, subjects and the frame log as Markdown.</span><button class="btn" id="exMd" type="button" disabled>Download .md</button></div>
+            <div class="export"><b>Event log</b><span class="sub">One row per frame with concern, description and subjects, for spreadsheets.</span><button class="btn" id="exCsv" type="button" disabled>Download .csv</button></div>
+            <div class="export"><b>Raw data</b><span class="sub">Everything as JSON: alerts, subjects and every frame result (no images).</span><button class="btn" id="exJson" type="button" disabled>Download .json</button></div>
+            <div class="export"><b>Summary text</b><span class="sub">Copy the written summary to paste into a ticket or message.</span><button class="btn" id="exCopy" type="button" disabled>Copy summary</button></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---------------------------------------------------------- Settings -->
+      <section class="view" id="p-settings" hidden>
+        <div class="two">
+          <div class="panel">
+            <h2>Analysis</h2>
+            <div class="stack">
+              <label class="field">Default gap between frames
+                <select class="in" id="sGap"></select>
+              </label>
+              <label class="field"><span>Frames analyzed at the same time <span class="sub">(higher is faster, and uses your rate limit faster)</span></span>
+                <input class="in" id="sConc" type="range" min="1" max="6" step="1">
+                <span class="sub" id="sConcVal"></span>
+              </label>
+              <label class="field">Default footage description
+                <input class="in" id="sContext" maxlength="500" placeholder="e.g. Night camera on the rear fence of a logistics yard">
+              </label>
+            </div>
+          </div>
+          <div class="panel">
+            <h2>Appearance</h2>
+            <div class="stack">
+              <div class="seg" role="group" aria-label="Theme">
+                <button type="button" class="chip" data-theme="dark" aria-pressed="true">Dark</button>
+                <button type="button" class="chip" data-theme="light" aria-pressed="false">Light</button>
+              </div>
+              <h2 class="gap">Shortcuts</h2>
+              <p class="sub lead">Press 1 to 9 and 0 to jump between pages, in the order of the sidebar. Drop a video file anywhere to load it.</p>
+              <h2 class="gap">Saved on this device</h2>
+              <p class="sub lead">Settings, zones and rules are kept in this browser only.</p>
+              <div class="row"><button class="btn" id="sReset" type="button">Reset zones, rules and settings</button></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <p class="foot">Frames are described by a vision model, so treat alerts as leads to check, not proof. Identity is by appearance label only (no face recognition).</p>
+    </div>
+  </div>
 </div>
+
+<div class="veil" id="veil" hidden><div><svg viewBox="0 0 48 48" width="56" height="56" aria-hidden="true"><path d="M24 36V12M14 22l10-10 10 10" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><b>Drop to load this video</b></div></div>
+
 <script src="/static/aggregate.js"></script>
 <script src="/static/app.js"></script>
 </body>

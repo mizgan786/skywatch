@@ -10,6 +10,25 @@ Open the page, drop in a video, and SkyWatch watches it for you: it logs the peo
 
 **There is no length or size limit.** A 54-second clip and a 3-hour recording use the same code path.
 
+## The console
+
+A sidebar switches between pages (or press 1 to 9 and 0):
+
+| Page | What it does |
+|---|---|
+| Overview | Threat headline, concern timeline, key numbers, what needs attention |
+| Video Analysis | Load a video (or drop one anywhere), watch it, follow the live analysis |
+| Event Logs | Alerts, rule hits, first sightings and failed frames in video order, plus a session log |
+| Security Alerts | Alerts by level with thumbnails; mark reviewed, jump to the frame |
+| Frame Explorer | Every analyzed frame as a card, filterable by concern |
+| Subjects | People, vehicles and objects with first and last seen |
+| Agent Chat | Ask questions about the footage; timestamps in answers are clickable |
+| Zones & Rules | Name areas of interest (sent to the analyst) and add your own alert rules (client side word matching) |
+| Reports | Download Markdown, CSV or JSON, or copy the summary |
+| Settings | Default frame gap, parallel calls, default footage description, dark or light theme |
+
+Zones, rules and settings are saved in the browser (localStorage). Fonts load from Google Fonts, which the server's Content-Security-Policy allows; the page falls back to system fonts offline.
+
 ## How it works
 
 ```
@@ -64,13 +83,13 @@ If the page is public, anyone can spend your key. The server rate-limits each cl
 | `skywatch/server.py` | FastAPI app, size and rate limits, three endpoints |
 | `skywatch/video.py` | Prompts, frame JSON validation, chunked summaries, question retrieval |
 | `skywatch/llm.py` | OpenAI / Anthropic client with retries and readable errors |
-| `static/app.js` | Frame sampling, parallel analysis, retries, all the views |
-| `static/aggregate.js` | Alerts, subjects and timeline buckets (pure functions) |
+| `static/app.js` | Frame sampling, parallel analysis, retries, the sidebar pages |
+| `static/aggregate.js` | Alerts, subjects, timeline buckets, rules and the event log (pure functions) |
 
 ## Tests
 
 ```bash
 pip install -r requirements-dev.txt && pytest      # API, parsing, long-video handling, limits (a fake model server is used)
 node tests/aggregate.test.js                       # alert / subject / timeline logic
-npm i jsdom && node tests/page.test.js             # renders every tab with synthetic results
+npm i jsdom && node tests/page.test.js             # renders every page with synthetic results
 ```

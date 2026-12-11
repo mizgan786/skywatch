@@ -30,4 +30,26 @@ assert.deepStrictEqual(A.buckets([], 0, 3), [-1, -1, -1]);
 
 // auto interval never refuses long videos, it just samples more sparsely
 assert.deepStrictEqual([54, 300, 1800, 14400].map(A.autoInterval), [1, 2, 5, 10]);
+
+// zones & rules: whole-word, plural tolerant, negation aware
+assert.strictEqual(A.hasWord('a man climbing the fence', 'climb'), true);
+assert.strictEqual(A.hasWord('two knives and a knife', 'knife'), true);
+assert.strictEqual(A.hasWord('no weapon visible', 'weapon'), false, 'negated mention is ignored');
+assert.strictEqual(A.hasWord('a fireplace', 'fire'), false, 'whole words only');
+const hoodie = (i, t, d, subs) => ok(i, t, 'none', { d, subjects: subs || [] });
+const rule = (o) => Object.assign({ id: 'r', name: 'R', kind: 'any', words: '', zone: '', sev: 'high', on: true }, o);
+const zones = [{ id: 'z1', name: 'Loading dock', words: 'forklift, bay' }];
+assert.strictEqual(A.ruleMatches(hoodie(0, 0, 'Person near the loading dock', [{ kind: 'person', label: 'worker', activity: '' }]), rule({ kind: 'person', zone: 'z1' }), zones), true);
+assert.strictEqual(A.ruleMatches(hoodie(0, 0, 'Person near the gate', [{ kind: 'person', label: 'worker', activity: '' }]), rule({ kind: 'person', zone: 'z1' }), zones), false, 'wrong zone');
+assert.strictEqual(A.ruleMatches(hoodie(0, 0, 'Empty yard'), rule({ kind: 'vehicle' }), zones), false, 'kind must be present');
+assert.strictEqual(A.ruleMatches(hoodie(0, 0, 'Empty yard'), rule({}), zones), false, 'an empty rule never matches everything');
+// consecutive hits per rule become one alert; disabled rules are silent
+fr = [hoodie(0, 0, 'smoke rising'), hoodie(1, 1, 'smoke rising'), hoodie(2, 2, 'clear'), hoodie(3, 30, 'smoke again')];
+let ri = A.ruleIncidents(fr, [rule({ name: 'Smoke', words: 'smoke', sev: 'critical' }), rule({ name: 'Off', words: 'smoke', on: false })], [], 1);
+assert.deepStrictEqual(ri.map(a => [a.start, a.end, a.n, a.sev, a.rule]), [[0, 1, 2, 'critical', 'Smoke'], [30, 30, 1, 'critical', 'Smoke']]);
+
+// event log: alerts, first sightings and failed frames in video order
+fr = [ok(0, 0, 'none', { subjects: [{ kind: 'person', label: 'guard', activity: '' }] }), ok(1, 5, 'high'), { i: 2, t: 9, status: 'err', error: 'boom' }];
+let ev = A.events(fr, A.incidents(fr, 1));
+assert.deepStrictEqual(ev.map(e => [e.t, e.type]), [[0, 'subject'], [5, 'alert'], [9, 'error']]);
 console.log('aggregate tests passed');

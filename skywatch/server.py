@@ -121,7 +121,8 @@ def _allow(key: str, per_min: int) -> bool:
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
-    "Content-Security-Policy": ("default-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "Content-Security-Policy": ("default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+                                "font-src 'self' https://fonts.gstatic.com; "
                                 "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; "
                                 "frame-ancestors 'self' https://*.hf.space"),
 }
